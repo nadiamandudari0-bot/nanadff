@@ -1,0 +1,88 @@
+<resources>
+    <string name="app_name">SuaraKu</string>
+    <string name="app_tagline">Studio Voice Over Pribadi</string>
+    <string name="badge_unlimited">UNLIMITED • TANPA LANGGANAN</string>
+
+    <!-- Navigation -->
+    <string name="nav_studio">Studio</string>
+    <string name="nav_library">Pustaka</string>
+    <string name="nav_settings">Pengaturan</string>
+
+    <!-- Studio Screen -->
+    <string name="studio_title">SuaraKu</string>
+    <string name="studio_subtitle">Tulis naskah, atur karakter suara, ekspor audio tanpa batas.</string>
+    <string name="studio_label_title">Judul Proyek</string>
+    <string name="studio_hint_title">Contoh: Intro YouTube Episode 1</string>
+    <string name="studio_label_script">Naskah Voice Over</string>
+    <string name="studio_hint_script">Ketik atau tempel naskah yang ingin diubah menjadi suara…</string>
+    <string name="studio_paste">Tempel</string>
+    <string name="studio_clear">Bersihkan</string>
+    <string name="studio_add_pause">+ Jeda</string>
+    <string name="studio_templates">Contoh Naskah</string>
+    <string name="studio_voice_section">Suara &amp; Bahasa</string>
+    <string name="studio_voice_pick">Ganti</string>
+    <string name="studio_presets">Gaya Karakter</string>
+    <string name="studio_pitch">Tinggi Nada (Pitch)</string>
+    <string name="studio_speed">Kecepatan Bicara</string>
+    <string name="studio_reset_controls">Reset</string>
+    <string name="studio_preview">Putar Pratinjau</string>
+    <string name="studio_stop">Hentikan</string>
+    <string name="studio_export">Simpan Audio (.WAV)</string>
+    <string name="studio_exporting">Memproses WAV…</string>
+    <string name="studio_offline_badge">Offline • Gratis</string>
+    <string name="studio_online_badge">Perlu Internet</string>
+    <string name="studio_script_empty">Tulis naskah terlebih dahulu sebelum memutar atau menyimpan.</string>
+    <string name="studio_saved_success">Audio WAV berhasil disimpan ke Pustaka!</string>
+    <string name="studio_loaded_draft">Naskah dimuat ke Studio</string>
+
+    <!-- Voice Sheet -->
+    <string name="voice_sheet_title">Pilih Suara Perangkat</string>
+    <string name="voice_sheet_search">Cari bahasa atau suara…</string>
+    <string name="voice_sheet_all">Semua</string>
+    <string name="voice_sheet_offline">Offline</string>
+    <string name="voice_sheet_indonesian">Indonesia</string>
+    <string name="voice_sheet_english">English</string>
+    <string name="voice_sheet_empty">Tidak ada suara yang cocok dengan filter ini.</string>
+    <string name="voice_sheet_download_hint">Unduh suara lain gratis di Pengaturan TTS</string>
+
+    <!-- Library Screen -->
+    <string name="library_title">Pustaka Audio</string>
+    <string name="library_search_hint">Cari judul atau isi naskah…</string>
+    <string name="library_filter_all">Semua</string>
+    <string name="library_filter_favorites">Favorit</string>
+    <string name="library_filter_with_audio">Siap Putar</string>
+    <string name="library_empty_title">Belum Ada Rekaman</string>
+    <string name="library_empty_body">Naskah dan file audio WAV yang kamu simpan dari Studio akan muncul di sini — tanpa batas kuota.</string>
+    <string name="library_empty_cta">Buka Studio</string>
+    <string name="library_stat_total">Total Audio</string>
+    <string name="library_stat_duration">Total Durasi</string>
+    <string name="library_stat_credits">Sisa Kredit</string>
+    <string name="library_unlimited_symbol">∞</string>
+    <string name="library_share">Bagikan</string>
+    <string name="library_save_music">Ekspor ke Musik</string>
+    <string name="library_load_studio">Edit di Studio</string>
+    <string name="library_delete">Hapus</string>
+    <string name="library_delete_confirm_title">Hapus Voice Over?</string>
+    <string name="library_delete_confirm_body">File audio WAV dan naskah \"%1$s\" akan dihapus dari perangkat ini.</string>
+    <string name="library_cancel">Batal</string>
+    <string name="library_exported_music">Tersimpan di folder Music/SuaraKu</string>
+    <string name="library_export_error">Gagal mengekspor audio ke folder Musik</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Pengaturan Studio</string>
+    <string name="settings_engine_section">Mesin Suara (TTS)</string>
+    <string name="settings_engine_ready">Aktif &amp; Siap Digunakan</string>
+    <string name="settings_engine_loading">Menginisialisasi mesin suara…</string>
+    <string name="settings_engine_error">Mesin TTS belum tersedia di perangkat ini</string>
+    <string name="settings_open_tts">Pengaturan Suara Android</string>
+    <string name="settings_install_voices">Unduh Paket Suara Gratis</string>
+    <string name="settings_refresh_voices">Segarkan Daftar Suara</string>
+    <string name="settings_appearance_section">Tampilan Studio</string>
+    <string name="settings_dark_mode">Mode Gelap Studio</string>
+    <string name="settings_dark_mode_desc">Tampilan kontras hangat nyaman untuk sesi panjang</string>
+    <string name="settings_storage_section">Penyimpanan Lokal</string>
+    <string name="settings_about_title">Bebas Kredit &amp; Langganan</string>
+    <string name="settings_about_body">SuaraKu menggunakan mesin suara lokal perangkat kamu secara langsung. Tidak ada biaya per karakter, tidak ada kuota bulanan, dan semua naskah tersimpan aman di ponselmu.</string>
+    <string name="settings_clean_missing">Bersihkan Data Lama</string>
+    <string name="settings_retry_engine">Muat Ulang Mesin TTS</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "SuaraKu",
+  "description": "Studio voice over pribadi tanpa batas kredit dan tanpa langganan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

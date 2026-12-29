@@ -8,12 +8,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [VoiceOverRecord::class],
-    version = 2,
+    entities = [VoiceOverRecord::class, VoiceProfile::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class SuaraKuDatabase : RoomDatabase() {
     abstract fun voiceOverDao(): VoiceOverDao
+    abstract fun voiceProfileDao(): VoiceProfileDao
 
     companion object {
         @Volatile
@@ -30,6 +31,24 @@ abstract class SuaraKuDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS voice_profiles (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        audioFilePath TEXT NOT NULL,
+                        transcript TEXT NOT NULL,
+                        durationMs INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun getInstance(context: Context): SuaraKuDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -37,7 +56,7 @@ abstract class SuaraKuDatabase : RoomDatabase() {
                     SuaraKuDatabase::class.java,
                     "suaraku_studio.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

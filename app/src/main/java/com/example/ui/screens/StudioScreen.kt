@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.ClipboardManager
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -77,6 +78,8 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.WavUtils
 import com.example.data.local.StudioSettings
+import com.example.data.local.VoiceCategory
+import com.example.data.local.VoiceProfile
 import com.example.data.model.AudioPlaybackState
 import com.example.data.model.CharacterEffect
 import com.example.data.model.PreviewState
@@ -96,6 +99,7 @@ import java.util.Locale
 fun StudioScreen(
     uiState: StudioUiState,
     settings: StudioSettings,
+    voiceProfiles: List<VoiceProfile>,
     engineState: TtsEngineState,
     previewState: PreviewState,
     recordingState: RecordingState,
@@ -115,7 +119,13 @@ fun StudioScreen(
     onSaveAsReference: () -> Unit,
     onDiscardRecording: () -> Unit,
     onMicPermissionDenied: () -> Unit,
-    onPlayReference: () -> Unit,
+    onSelectProfile: (VoiceProfile) -> Unit,
+    onPlayProfile: (VoiceProfile) -> Unit,
+    onImportAudio: (Uri, String, VoiceCategory, String) -> Unit,
+    onUpdateProfile: (VoiceProfile, String, VoiceCategory, String) -> Unit,
+    onDeleteProfile: (VoiceProfile) -> Unit,
+    onSelectAiOutputEffect: (CharacterEffect) -> Unit,
+    onAiSpeedChange: (Float) -> Unit,
     onOpenServerSettings: () -> Unit,
     onGenerateAiClone: () -> Unit,
     onOpenVoicePicker: () -> Unit,
@@ -251,9 +261,18 @@ fun StudioScreen(
                     item {
                         AiCloneSection(
                             settings = settings,
+                            voiceProfiles = voiceProfiles,
+                            selectedOutputEffect = uiState.aiOutputEffect,
+                            aiSpeed = uiState.aiSpeed,
                             playbackState = playbackState,
                             isGenerating = uiState.isGeneratingAiClone,
-                            onPlayReference = onPlayReference,
+                            onSelectProfile = onSelectProfile,
+                            onPlayProfile = onPlayProfile,
+                            onImportAudio = onImportAudio,
+                            onUpdateProfile = onUpdateProfile,
+                            onDeleteProfile = onDeleteProfile,
+                            onSelectOutputEffect = onSelectAiOutputEffect,
+                            onAiSpeedChange = onAiSpeedChange,
                             onGoRecordReference = { onSelectMode(StudioMode.DUBBING) },
                             onOpenServerSettings = onOpenServerSettings,
                             onGenerateAiClone = onGenerateAiClone,

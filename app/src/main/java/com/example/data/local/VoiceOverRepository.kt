@@ -7,8 +7,10 @@ import java.io.File
 
 class VoiceOverRepository(
     private val dao: VoiceOverDao,
+    private val profileDao: VoiceProfileDao,
 ) {
     val allRecords: Flow<List<VoiceOverRecord>> = dao.observeAll()
+    val allProfiles: Flow<List<VoiceProfile>> = profileDao.observeAll()
 
     suspend fun saveRecord(record: VoiceOverRecord): Long = withContext(Dispatchers.IO) {
         dao.insert(record)
@@ -39,5 +41,21 @@ class VoiceOverRepository(
             }
         }
         removed
+    }
+
+    suspend fun getProfilesOnce(): List<VoiceProfile> = withContext(Dispatchers.IO) {
+        profileDao.getAllOnce()
+    }
+
+    suspend fun saveProfile(profile: VoiceProfile): Long = withContext(Dispatchers.IO) {
+        profileDao.insert(profile)
+    }
+
+    suspend fun updateProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
+        profileDao.update(profile)
+    }
+
+    suspend fun deleteProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
+        profileDao.deleteById(profile.id)
     }
 }

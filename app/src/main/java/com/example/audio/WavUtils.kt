@@ -4,9 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,6 +24,13 @@ data class WavMetadata(
     val durationMs: Long,
     val fileSizeBytes: Long,
     val waveformPeaksCsv: String,
+)
+
+data class ImportedAudioResult(
+    val file: File,
+    val displayName: String,
+    val durationMs: Long,
+    val fileSizeBytes: Long,
 )
 
 object WavUtils {
@@ -44,6 +53,60 @@ object WavUtils {
         return if (cleaned.isBlank()) "suaraku_audio" else cleaned
     }
 
+    suspend fun importAudioFromUri(
+        context: Context,
+        uri: Uri,
+    ): Result<ImportedAudioResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            var displayName = "Suara Impor"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val rawName = cursor.getString(idx)
+                        if (!rawName.isNullOrBlank()) {
+                            displayName = rawName
+                        }
+                    }
+                }
+            }
+
+            val extFromName = displayName.substringAfterLast(".", "").lowercase(Locale.ROOT)
+                .takeIf { it in listOf("wav", "mp3", "m4a", "ogg", "aac", "flac", "opus", "webm") }
+            val mimeType = resolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
+            val ext = extFromName ?: when {
+                mimeType.contains("mpeg") || mimeType.contains("mp3") -> "mp3"
+                mimeType.contains("mp4") || mimeType.contains("m4a") || mimeType.contains("aac") -> "m4a"
+                mimeType.contains("ogg") || mimeType.contains("opus") -> "ogg"
+                else -> "wav"
+            }
+
+            val cleanTitle = displayName.substringBeforeLast(".").ifBlank { "Suara Impor" }
+            val targetFile = File(
+                voiceoversDir(context),
+                "ref_import_${sanitizeFileName(cleanTitle)}_${System.currentTimeMillis()}.$ext",
+            )
+
+            resolver.openInputStream(uri)?.use { input ->
+                targetFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Tidak bisa membaca file audio yang dipilih.")
+
+            if (!targetFile.exists() || targetFile.length() <= 100L) {
+                targetFile.delete()
+                error("File audio kosong atau rusak.")
+            }
+
+            val duration = readDurationMs(targetFile)
+            ImportedAudioResult(
+                file = targetFile,
+                displayName = cleanTitle,
+                durationMs = duration,
+                fileSizeBytes = targetFile.length(),
+            )
+        }
+    }
+
     suspend fun analyzeAudioFile(file: File): WavMetadata = withContext(Dispatchers.IO) {
         val sizeBytes = if (file.exists()) file.length() else 0L
         if (sizeBytes <= 44L) {
@@ -63,7 +126,7 @@ object WavUtils {
         )
     }
 
-    private fun readDurationMs(file: File): Long {
+    fun readDurationMs(file: File): Long {
         val headerDuration = readWavHeaderDurationMs(file)
         if (headerDuration > 0L) return headerDuration
 
@@ -127,7 +190,7 @@ object WavUtils {
                         if (magnitude > localPeak) {
                             localPeak = magnitude
                         }
-                        pos += 4 // stride for fast, responsive peak scanning
+                        pos += 4
                     }
                     rawPeaks[i] = localPeak.toFloat()
                     val remainingToSkip = bytesPerBar - readCount
@@ -139,7 +202,6 @@ object WavUtils {
                 val maxPeak = max(rawPeaks.maxOrNull() ?: 1f, 1f)
                 rawPeaks.map { value ->
                     val normalized = value / maxPeak
-                    // Light perceptual boost so quiet speech syllables remain readable
                     kotlin.math.sqrt(normalized.toDouble()).toFloat().coerceIn(0.10f, 1.0f)
                 }
             }

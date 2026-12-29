@@ -103,6 +103,7 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
     val recordingState by viewModel.recordingState.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val records by viewModel.records.collectAsStateWithLifecycle()
+    val voiceProfiles by viewModel.voiceProfiles.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -188,6 +189,7 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
                         AppTab.STUDIO -> StudioScreen(
                             uiState = uiState,
                             settings = settings,
+                            voiceProfiles = voiceProfiles,
                             engineState = engineState,
                             previewState = previewState,
                             recordingState = recordingState,
@@ -207,7 +209,13 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
                             onSaveAsReference = viewModel::saveCurrentRecordingAsReference,
                             onDiscardRecording = viewModel::discardCurrentRecording,
                             onMicPermissionDenied = { showMessage("Izin mikrofon dibutuhkan untuk merekam dubbing.") },
-                            onPlayReference = viewModel::togglePlayReferenceVoice,
+                            onSelectProfile = viewModel::selectVoiceProfile,
+                            onPlayProfile = viewModel::playVoiceProfile,
+                            onImportAudio = viewModel::importReferenceAudio,
+                            onUpdateProfile = viewModel::updateVoiceProfile,
+                            onDeleteProfile = viewModel::deleteVoiceProfile,
+                            onSelectAiOutputEffect = viewModel::selectAiOutputEffect,
+                            onAiSpeedChange = viewModel::updateAiSpeed,
                             onOpenServerSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                             onGenerateAiClone = viewModel::generateAiClonedVoice,
                             onOpenVoicePicker = viewModel::openVoicePicker,

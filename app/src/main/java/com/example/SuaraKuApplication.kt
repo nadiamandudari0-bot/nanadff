@@ -10,7 +10,9 @@ import com.example.data.local.VoiceOverRepository
 
 class AppContainer(application: Application) {
     val database: SuaraKuDatabase by lazy { SuaraKuDatabase.getInstance(application) }
-    val repository: VoiceOverRepository by lazy { VoiceOverRepository(database.voiceOverDao()) }
+    val repository: VoiceOverRepository by lazy {
+        VoiceOverRepository(database.voiceOverDao(), database.voiceProfileDao())
+    }
     val preferences: StudioPreferences by lazy { StudioPreferences(application) }
     val ttsEngine: TtsEngineManager by lazy { TtsEngineManager(application) }
     val audioPlayer: AudioPlayerManager by lazy { AudioPlayerManager() }

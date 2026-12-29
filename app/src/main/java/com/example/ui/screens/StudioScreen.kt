@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -75,9 +76,14 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.WavUtils
+import com.example.data.local.StudioSettings
+import com.example.data.model.AudioPlaybackState
+import com.example.data.model.CharacterEffect
 import com.example.data.model.PreviewState
+import com.example.data.model.RecordingState
 import com.example.data.model.ScriptTemplate
 import com.example.data.model.ScriptTemplates
+import com.example.data.model.StudioMode
 import com.example.data.model.StudioPresets
 import com.example.data.model.TtsEngineState
 import com.example.data.model.VoicePreset
@@ -89,13 +95,29 @@ import java.util.Locale
 @Composable
 fun StudioScreen(
     uiState: StudioUiState,
+    settings: StudioSettings,
     engineState: TtsEngineState,
     previewState: PreviewState,
+    recordingState: RecordingState,
+    playbackState: AudioPlaybackState,
+    onSelectMode: (StudioMode) -> Unit,
+    onToggleTeleprompterSize: () -> Unit,
     onTitleChange: (String) -> Unit,
     onScriptChange: (String) -> Unit,
     onAppendPause: () -> Unit,
     onClearScript: () -> Unit,
     onApplyTemplate: (ScriptTemplate) -> Unit,
+    onStartRecording: () -> Unit,
+    onStopRecording: () -> Unit,
+    onSelectEffect: (CharacterEffect) -> Unit,
+    onTogglePreviewTake: () -> Unit,
+    onSaveDubbing: () -> Unit,
+    onSaveAsReference: () -> Unit,
+    onDiscardRecording: () -> Unit,
+    onMicPermissionDenied: () -> Unit,
+    onPlayReference: () -> Unit,
+    onOpenServerSettings: () -> Unit,
+    onGenerateAiClone: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onApplyPreset: (VoicePreset) -> Unit,
     onPitchChange: (Float) -> Unit,
@@ -118,27 +140,21 @@ fun StudioScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                StudioHeroBanner(
-                    engineState = engineState,
-                    onRetryEngine = onRetryEngine,
+                StudioHeroBanner(engineState = engineState, onRetryEngine = onRetryEngine)
+            }
+
+            // 3-Mode Studio Switcher
+            item {
+                StudioModeSwitcher(
+                    activeMode = uiState.studioMode,
+                    onSelectMode = onSelectMode,
                 )
             }
 
-            // Active Script Reading Highlight when previewing live
-            item {
-                AnimatedVisibility(visible = previewState.isSpeaking) {
-                    LiveSpeakingCard(
-                        scriptText = uiState.scriptText,
-                        previewState = previewState,
-                        onStop = onTogglePreview,
-                    )
-                }
-            }
-
-            // Script Editor Card
+            // Shared Script Editor Card
             item {
                 ScriptEditorCard(
                     uiState = uiState,
@@ -146,15 +162,11 @@ fun StudioScreen(
                     onScriptChange = onScriptChange,
                     onPaste = {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
-                        val clip = clipboard?.primaryClip
-                        val pasted = clip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        val pasted = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                         if (pasted.isNotBlank()) {
-                            val combined = if (uiState.scriptText.isBlank()) {
-                                pasted
-                            } else {
-                                "${uiState.scriptText}\n$pasted"
-                            }
-                            onScriptChange(combined)
+                            onScriptChange(
+                                if (uiState.scriptText.isBlank()) pasted else "${uiState.scriptText}\n$pasted",
+                            )
                         }
                     },
                     onAppendPause = onAppendPause,
@@ -162,7 +174,7 @@ fun StudioScreen(
                 )
             }
 
-            // Quick Script Templates
+            // Animation & Voice Over Script Templates
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -181,9 +193,7 @@ fun StudioScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(ScriptTemplates.all, key = { it.id }) { template ->
                             Surface(
                                 modifier = Modifier
@@ -214,28 +224,155 @@ fun StudioScreen(
                 }
             }
 
-            // Voice Selector & Character Presets + Sliders
-            item {
-                VoiceConsoleCard(
-                    uiState = uiState,
-                    engineState = engineState,
-                    onOpenVoicePicker = onOpenVoicePicker,
-                    onApplyPreset = onApplyPreset,
-                    onPitchChange = onPitchChange,
-                    onSpeedChange = onSpeedChange,
-                    onResetTuning = onResetTuning,
-                    onSaveDefaultTuning = onSaveDefaultTuning,
-                )
-            }
+            // Mode-specific Engine Area
+            when (uiState.studioMode) {
+                StudioMode.DUBBING -> {
+                    item {
+                        DubbingSection(
+                            scriptText = uiState.scriptText,
+                            teleprompterLarge = uiState.teleprompterLarge,
+                            recordingState = recordingState,
+                            selectedEffect = uiState.selectedEffect,
+                            playbackState = playbackState,
+                            onToggleTeleprompterSize = onToggleTeleprompterSize,
+                            onStartRecording = onStartRecording,
+                            onStopRecording = onStopRecording,
+                            onSelectEffect = onSelectEffect,
+                            onTogglePreviewTake = onTogglePreviewTake,
+                            onSaveDubbing = onSaveDubbing,
+                            onSaveAsReference = onSaveAsReference,
+                            onDiscardRecording = onDiscardRecording,
+                            onPermissionDenied = onMicPermissionDenied,
+                        )
+                    }
+                }
 
-            // Primary Action Deck (Waveform + Preview + Export WAV)
-            item {
-                StudioActionDeck(
-                    isSpeaking = previewState.isSpeaking,
-                    isExporting = uiState.isExporting,
-                    onTogglePreview = onTogglePreview,
-                    onExportWav = onExportWav,
-                )
+                StudioMode.AI_CLONE -> {
+                    item {
+                        AiCloneSection(
+                            settings = settings,
+                            playbackState = playbackState,
+                            isGenerating = uiState.isGeneratingAiClone,
+                            onPlayReference = onPlayReference,
+                            onGoRecordReference = { onSelectMode(StudioMode.DUBBING) },
+                            onOpenServerSettings = onOpenServerSettings,
+                            onGenerateAiClone = onGenerateAiClone,
+                        )
+                    }
+                }
+
+                StudioMode.TTS -> {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)),
+                        ) {
+                            Text(
+                                text = "Catatan: Mode ini memakai Google TTS bawaan HP (cocok untuk draf cepat, tapi agak kaku untuk animasi). Untuk akting yang natural, gunakan tab Dubbing atau AI Klon.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                    item {
+                        AnimatedVisibility(visible = previewState.isSpeaking) {
+                            LiveSpeakingCard(
+                                scriptText = uiState.scriptText,
+                                previewState = previewState,
+                                onStop = onTogglePreview,
+                            )
+                        }
+                    }
+                    item {
+                        VoiceConsoleCard(
+                            uiState = uiState,
+                            engineState = engineState,
+                            onOpenVoicePicker = onOpenVoicePicker,
+                            onApplyPreset = onApplyPreset,
+                            onPitchChange = onPitchChange,
+                            onSpeedChange = onSpeedChange,
+                            onResetTuning = onResetTuning,
+                            onSaveDefaultTuning = onSaveDefaultTuning,
+                        )
+                    }
+                    item {
+                        StudioActionDeck(
+                            isSpeaking = previewState.isSpeaking,
+                            isExporting = uiState.isExporting,
+                            onTogglePreview = onTogglePreview,
+                            onExportWav = onExportWav,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioModeSwitcher(
+    activeMode: StudioMode,
+    onSelectMode: (StudioMode) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                Triple(StudioMode.DUBBING, "Dubbing", Icons.Rounded.Mic),
+                Triple(StudioMode.AI_CLONE, "AI Klon", Icons.Rounded.AutoAwesome),
+                Triple(StudioMode.TTS, "TTS HP", Icons.Rounded.RecordVoiceOver),
+            ).forEach { (mode, label, icon) ->
+                val active = activeMode == mode
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectMode(mode) }
+                        .testTag("studio_mode_${mode.name.lowercase()}"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (active) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
@@ -255,7 +392,7 @@ private fun StudioHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 7.8f)
+            .aspectRatio(16f / 7.2f)
             .clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
@@ -273,7 +410,7 @@ private fun StudioHeroBanner(
                 .background(
                     Brush.horizontalGradient(
                         0f to Color(0xEE0B0E13),
-                        0.58f to Color(0xCC0E1116),
+                        0.60f to Color(0xCC0E1116),
                         1f to Color(0x330E1116),
                     ),
                 ),
@@ -281,19 +418,13 @@ private fun StudioHeroBanner(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(18.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                UnlimitedBadge()
-            }
+            UnlimitedBadge(text = "UNLIMITED • STUDIO ANIMASI")
             Column(
-                modifier = Modifier.fillMaxWidth(0.70f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(0.72f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = stringResource(R.string.studio_title),
@@ -301,14 +432,13 @@ private fun StudioHeroBanner(
                     color = Color(0xFFF7F8FA),
                 )
                 Text(
-                    text = stringResource(R.string.studio_subtitle),
+                    text = "Dubbing natural, efek karakter animasi, & kloning AI pribadimu.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFD2D8E2),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (engineState is TtsEngineState.Error) {
-                    Spacer(modifier = Modifier.height(2.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.22f),
@@ -444,7 +574,7 @@ private fun ScriptEditorCard(
                 value = uiState.title,
                 onValueChange = onTitleChange,
                 label = { Text(stringResource(R.string.studio_label_title)) },
-                placeholder = { Text(stringResource(R.string.studio_hint_title)) },
+                placeholder = { Text("Contoh: Tokoh Utama Episode 1") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -462,9 +592,9 @@ private fun ScriptEditorCard(
                 value = uiState.scriptText,
                 onValueChange = onScriptChange,
                 label = { Text(stringResource(R.string.studio_label_script)) },
-                placeholder = { Text(stringResource(R.string.studio_hint_script)) },
-                minLines = 5,
-                maxLines = 10,
+                placeholder = { Text("Ketik dialog animasi atau naskah narasi…") },
+                minLines = 3,
+                maxLines = 8,
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -477,7 +607,6 @@ private fun ScriptEditorCard(
                     .testTag("studio_script_input"),
             )
 
-            // Quick editing toolbar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -497,16 +626,8 @@ private fun ScriptEditorCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentPaste,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.studio_paste),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(16.dp))
+                        Text(stringResource(R.string.studio_paste), style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 Surface(
@@ -524,15 +645,12 @@ private fun ScriptEditorCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PauseCircle,
-                            contentDescription = null,
+                            Icons.Rounded.PauseCircle,
+                            null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),
                         )
-                        Text(
-                            text = stringResource(R.string.studio_add_pause),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        Text(stringResource(R.string.studio_add_pause), style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -551,8 +669,8 @@ private fun ScriptEditorCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = stringResource(R.string.studio_clear),
+                                Icons.Rounded.DeleteOutline,
+                                stringResource(R.string.studio_clear),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -561,7 +679,6 @@ private fun ScriptEditorCard(
                 }
             }
 
-            // Live Script Metrics Bar
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -570,9 +687,8 @@ private fun ScriptEditorCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "${uiState.wordCount} kata • ${uiState.charCount} karakter",
@@ -616,20 +732,13 @@ private fun VoiceConsoleCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.studio_voice_section),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.studio_voice_section), style = MaterialTheme.typography.titleMedium)
+                Row {
                     TextButton(
                         onClick = onSaveDefaultTuning,
                         modifier = Modifier.testTag("save_default_tuning_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BookmarkAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Icon(Icons.Rounded.BookmarkAdd, null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Default")
                     }
@@ -637,18 +746,13 @@ private fun VoiceConsoleCard(
                         onClick = onResetTuning,
                         modifier = Modifier.testTag("reset_tuning_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(stringResource(R.string.studio_reset_controls))
                     }
                 }
             }
 
-            // Voice Picker Button Card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -673,51 +777,42 @@ private fun VoiceConsoleCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.RecordVoiceOver,
-                            contentDescription = null,
+                            Icons.Rounded.RecordVoiceOver,
+                            null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        val voiceTitle = when (engineState) {
-                            is TtsEngineState.Initializing -> "Menyiapkan suara perangkat…"
-                            is TtsEngineState.Error -> "Mesin TTS belum tersedia"
-                            is TtsEngineState.Ready -> uiState.selectedVoice?.displayName ?: "Pilih Suara"
-                        }
                         Text(
-                            text = voiceTitle,
+                            text = when (engineState) {
+                                is TtsEngineState.Initializing -> "Menyiapkan suara perangkat…"
+                                is TtsEngineState.Error -> "Mesin TTS belum tersedia"
+                                is TtsEngineState.Ready -> uiState.selectedVoice?.displayName ?: "Pilih Suara"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val voiceSubtitle = when (engineState) {
-                            is TtsEngineState.Ready -> {
-                                val v = uiState.selectedVoice
-                                if (v?.isOffline == true) {
-                                    "Offline • ${v.qualityLabel} • ${engineState.voices.size} suara tersedia"
-                                } else {
-                                    "Online • ${v?.qualityLabel ?: "Standar"} • ${engineState.voices.size} suara"
-                                }
-                            }
-                            is TtsEngineState.Initializing -> "Mohon tunggu sebentar"
-                            is TtsEngineState.Error -> engineState.message
-                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             if (uiState.selectedVoice?.isOffline == true) {
                                 Icon(
-                                    imageVector = Icons.Rounded.OfflinePin,
-                                    contentDescription = null,
+                                    Icons.Rounded.OfflinePin,
+                                    null,
                                     tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(13.dp),
                                 )
                             }
                             Text(
-                                text = voiceSubtitle,
+                                text = when (engineState) {
+                                    is TtsEngineState.Ready -> "${engineState.voices.size} suara lokal tersedia"
+                                    is TtsEngineState.Initializing -> "Mohon tunggu sebentar"
+                                    is TtsEngineState.Error -> engineState.message
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -726,95 +821,55 @@ private fun VoiceConsoleCard(
                         }
                     }
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = stringResource(R.string.studio_voice_pick),
+                        Icons.Rounded.ChevronRight,
+                        stringResource(R.string.studio_voice_pick),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            // Character Preset Strip
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.studio_presets),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(StudioPresets.all, key = { it.id }) { preset ->
-                        val active = uiState.selectedPresetId == preset.id
-                        Surface(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onApplyPreset(preset) }
-                                .testTag("preset_${preset.id}"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (active) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                width = if (active) 1.5.dp else 1.dp,
-                                color = if (active) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                },
-                            ),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (active) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                                Text(
-                                    text = preset.subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(StudioPresets.all, key = { it.id }) { preset ->
+                    val active = uiState.selectedPresetId == preset.id
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onApplyPreset(preset) }
+                            .testTag("preset_${preset.id}"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            if (active) 1.5.dp else 1.dp,
+                            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(preset.label, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                preset.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
             }
 
-            // Pitch Slider
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.studio_pitch),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Icon(Icons.Rounded.Tune, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Text(stringResource(R.string.studio_pitch), style = MaterialTheme.typography.bodyMedium)
                     }
                     Text(
-                        text = String.format(Locale.US, "%.2fx", uiState.pitch),
+                        String.format(Locale.US, "%.2fx", uiState.pitch),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -826,36 +881,25 @@ private fun VoiceConsoleCard(
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ),
                     modifier = Modifier.testTag("pitch_slider"),
                 )
             }
 
-            // Speech Rate Slider
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Speed,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.studio_speed),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Icon(Icons.Rounded.Speed, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                        Text(stringResource(R.string.studio_speed), style = MaterialTheme.typography.bodyMedium)
                     }
                     Text(
-                        text = String.format(Locale.US, "%.2fx", uiState.speechRate),
+                        String.format(Locale.US, "%.2fx", uiState.speechRate),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary,
                     )
@@ -867,7 +911,6 @@ private fun VoiceConsoleCard(
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.secondary,
                         activeTrackColor = MaterialTheme.colorScheme.secondary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ),
                     modifier = Modifier.testTag("speed_slider"),
                 )
@@ -931,18 +974,14 @@ private fun StudioActionDeck(
                         .testTag("preview_voice_button"),
                 ) {
                     Icon(
-                        imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
+                        if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        null,
                         tint = if (isSpeaking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isSpeaking) {
-                            stringResource(R.string.studio_stop)
-                        } else {
-                            "Pratinjau"
-                        },
+                        if (isSpeaking) stringResource(R.string.studio_stop) else "Pratinjau",
                         color = if (isSpeaking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                     )
@@ -968,21 +1007,11 @@ private fun StudioActionDeck(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.studio_exporting),
-                            maxLines = 1,
-                        )
+                        Text(stringResource(R.string.studio_exporting), maxLines = 1)
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.SaveAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Icon(Icons.Rounded.SaveAlt, null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Simpan .WAV",
-                            maxLines = 1,
-                        )
+                        Text("Simpan .WAV", maxLines = 1)
                     }
                 }
             }

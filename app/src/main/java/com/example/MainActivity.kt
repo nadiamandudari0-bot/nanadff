@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -66,6 +67,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.screens.VoicePickerSheet
 import com.example.ui.theme.SuaraKuTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,13 +96,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SuaraKuAppShell(viewModel: StudioViewModel) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val engineState by viewModel.engineState.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
+    val recordingState by viewModel.recordingState.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val records by viewModel.records.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val showMessage: (String) -> Unit = { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -109,8 +117,7 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
                 is UiEvent.ShareAudioFile -> {
                     val shareIntent = WavUtils.buildShareIntent(context, event.file, event.title)
                     if (shareIntent != null) {
-                        val chooser = Intent.createChooser(shareIntent, "Bagikan Voice Over")
-                        runCatching { context.startActivity(chooser) }
+                        runCatching { context.startActivity(Intent.createChooser(shareIntent, "Bagikan Voice Over")) }
                     } else {
                         snackbarHostState.showSnackbar("Gagal menyiapkan file untuk dibagikan.")
                     }
@@ -119,27 +126,20 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
         }
     }
 
-    // Back gesture from secondary tabs returns to Studio tab
     BackHandler(enabled = uiState.currentTab != AppTab.STUDIO) {
         viewModel.selectTab(AppTab.STUDIO)
     }
 
     val openTtsSettings: () -> Unit = {
-        val intent = Intent("com.android.settings.TTS_SETTINGS")
-        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        val opened = runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }.isSuccess
         if (!opened) {
-            runCatching {
-                context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
-            }
+            runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
         }
     }
 
     val installTtsVoices: () -> Unit = {
-        val installIntent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
-        val launched = runCatching { context.startActivity(installIntent) }.isSuccess
-        if (!launched) {
-            openTtsSettings()
-        }
+        val launched = runCatching { context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }.isSuccess
+        if (!launched) openTtsSettings()
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -152,9 +152,7 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useNavigationRail) {
-                    Column(
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
-                    ) {
+                    Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
                         AnimatedVisibility(
                             visible = playbackState.activeRecordId != null,
                             enter = slideInVertically { it } + fadeIn(),
@@ -163,11 +161,7 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
                             FloatingMiniPlayer(
                                 playbackState = playbackState,
                                 onTogglePlay = {
-                                    if (playbackState.isPlaying) {
-                                        viewModel.pauseActiveAudio()
-                                    } else {
-                                        viewModel.resumeActiveAudio()
-                                    }
+                                    if (playbackState.isPlaying) viewModel.pauseActiveAudio() else viewModel.resumeActiveAudio()
                                 },
                                 onClose = viewModel::stopActiveAudio,
                             )
@@ -186,23 +180,36 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
                     .padding(innerPadding),
             ) {
                 if (useNavigationRail) {
-                    SuaraKuNavRail(
-                        currentTab = uiState.currentTab,
-                        onSelectTab = viewModel::selectTab,
-                    )
+                    SuaraKuNavRail(currentTab = uiState.currentTab, onSelectTab = viewModel::selectTab)
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (uiState.currentTab) {
                         AppTab.STUDIO -> StudioScreen(
                             uiState = uiState,
+                            settings = settings,
                             engineState = engineState,
                             previewState = previewState,
+                            recordingState = recordingState,
+                            playbackState = playbackState,
+                            onSelectMode = viewModel::selectStudioMode,
+                            onToggleTeleprompterSize = viewModel::toggleTeleprompterSize,
                             onTitleChange = viewModel::updateTitle,
                             onScriptChange = viewModel::updateScript,
                             onAppendPause = viewModel::appendPauseMarker,
                             onClearScript = viewModel::clearScript,
                             onApplyTemplate = viewModel::applyTemplate,
+                            onStartRecording = viewModel::startVoiceRecording,
+                            onStopRecording = viewModel::stopVoiceRecording,
+                            onSelectEffect = viewModel::selectCharacterEffect,
+                            onTogglePreviewTake = viewModel::togglePreviewRecordedTake,
+                            onSaveDubbing = viewModel::saveRecordedDubbingToLibrary,
+                            onSaveAsReference = viewModel::saveCurrentRecordingAsReference,
+                            onDiscardRecording = viewModel::discardCurrentRecording,
+                            onMicPermissionDenied = { showMessage("Izin mikrofon dibutuhkan untuk merekam dubbing.") },
+                            onPlayReference = viewModel::togglePlayReferenceVoice,
+                            onOpenServerSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                            onGenerateAiClone = viewModel::generateAiClonedVoice,
                             onOpenVoicePicker = viewModel::openVoicePicker,
                             onApplyPreset = viewModel::applyPreset,
                             onPitchChange = viewModel::updatePitch,
@@ -216,6 +223,7 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
 
                         AppTab.LIBRARY -> LibraryScreen(
                             records = records,
+                            referenceAudioPath = settings.referenceAudioPath,
                             searchQuery = uiState.searchQuery,
                             activeFilter = uiState.libraryFilter,
                             playbackState = playbackState,
@@ -224,6 +232,7 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
                             onTogglePlay = viewModel::togglePlayRecord,
                             onSeek = viewModel::seekActiveAudio,
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onSetAsReference = viewModel::setRecordAsReference,
                             onLoadToStudio = viewModel::loadRecordIntoStudio,
                             onExportMusic = viewModel::exportRecordToMusic,
                             onShare = viewModel::shareRecord,
@@ -236,6 +245,10 @@ private fun SuaraKuAppShell(viewModel: StudioViewModel) {
                             engineState = engineState,
                             records = records,
                             onToggleDarkMode = viewModel::toggleDarkMode,
+                            onSaveServerConfig = viewModel::saveCustomServerConfig,
+                            onPlayReference = viewModel::togglePlayReferenceVoice,
+                            onClearReference = viewModel::clearReferenceVoice,
+                            onShowMessage = showMessage,
                             onRefreshVoices = viewModel::refreshTtsVoices,
                             onRetryEngine = viewModel::retryTtsEngine,
                             onOpenTtsSettings = openTtsSettings,
@@ -265,47 +278,19 @@ private fun SuaraKuBottomBar(
     currentTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
 ) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-    ) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
         AppTab.entries.forEach { tab ->
             val selected = currentTab == tab
-            val (labelRes, activeIcon, inactiveIcon, tag) = when (tab) {
-                AppTab.STUDIO -> NavSpec(
-                    R.string.nav_studio,
-                    Icons.Rounded.Mic,
-                    Icons.Outlined.Mic,
-                    "nav_studio",
-                )
-                AppTab.LIBRARY -> NavSpec(
-                    R.string.nav_library,
-                    Icons.Rounded.LibraryMusic,
-                    Icons.Outlined.LibraryMusic,
-                    "nav_library",
-                )
-                AppTab.SETTINGS -> NavSpec(
-                    R.string.nav_settings,
-                    Icons.Rounded.Tune,
-                    Icons.Outlined.Tune,
-                    "nav_settings",
-                )
+            val spec = when (tab) {
+                AppTab.STUDIO -> NavSpec(R.string.nav_studio, Icons.Rounded.Mic, Icons.Outlined.Mic, "nav_studio")
+                AppTab.LIBRARY -> NavSpec(R.string.nav_library, Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library")
+                AppTab.SETTINGS -> NavSpec(R.string.nav_settings, Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_settings")
             }
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
-                icon = {
-                    Icon(
-                        imageVector = if (selected) activeIcon else inactiveIcon,
-                        contentDescription = stringResource(labelRes),
-                    )
-                },
-                label = {
-                    Text(
-                        text = stringResource(labelRes),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                },
+                icon = { Icon(if (selected) spec.activeIcon else spec.inactiveIcon, stringResource(spec.labelRes)) },
+                label = { Text(stringResource(spec.labelRes), style = MaterialTheme.typography.labelLarge) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -313,7 +298,7 @@ private fun SuaraKuBottomBar(
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
-                modifier = Modifier.testTag(tag),
+                modifier = Modifier.testTag(spec.testTag),
             )
         }
     }
@@ -324,48 +309,25 @@ private fun SuaraKuNavRail(
     currentTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
 ) {
-    NavigationRail(
-        modifier = Modifier.fillMaxHeight(),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
+    NavigationRail(modifier = Modifier.fillMaxHeight(), containerColor = MaterialTheme.colorScheme.surface) {
         AppTab.entries.forEach { tab ->
             val selected = currentTab == tab
-            val (labelRes, activeIcon, inactiveIcon, tag) = when (tab) {
-                AppTab.STUDIO -> NavSpec(
-                    R.string.nav_studio,
-                    Icons.Rounded.Mic,
-                    Icons.Outlined.Mic,
-                    "nav_rail_studio",
-                )
-                AppTab.LIBRARY -> NavSpec(
-                    R.string.nav_library,
-                    Icons.Rounded.LibraryMusic,
-                    Icons.Outlined.LibraryMusic,
-                    "nav_rail_library",
-                )
-                AppTab.SETTINGS -> NavSpec(
-                    R.string.nav_settings,
-                    Icons.Rounded.Tune,
-                    Icons.Outlined.Tune,
-                    "nav_rail_settings",
-                )
+            val spec = when (tab) {
+                AppTab.STUDIO -> NavSpec(R.string.nav_studio, Icons.Rounded.Mic, Icons.Outlined.Mic, "nav_rail_studio")
+                AppTab.LIBRARY -> NavSpec(R.string.nav_library, Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_rail_library")
+                AppTab.SETTINGS -> NavSpec(R.string.nav_settings, Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_rail_settings")
             }
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
-                icon = {
-                    Icon(
-                        imageVector = if (selected) activeIcon else inactiveIcon,
-                        contentDescription = stringResource(labelRes),
-                    )
-                },
-                label = { Text(stringResource(labelRes)) },
+                icon = { Icon(if (selected) spec.activeIcon else spec.inactiveIcon, stringResource(spec.labelRes)) },
+                label = { Text(stringResource(spec.labelRes)) },
                 colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
                     indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                 ),
-                modifier = Modifier.testTag(tag),
+                modifier = Modifier.testTag(spec.testTag),
             )
         }
     }

@@ -27,21 +27,50 @@ class AudioPlayerManager {
     fun togglePlay(record: VoiceOverRecord) {
         val current = _playbackState.value
         if (current.activeRecordId == record.id && mediaPlayer != null) {
-            if (current.isPlaying) {
-                pause()
-            } else {
-                resume()
-            }
+            if (current.isPlaying) pause() else resume()
             return
         }
         playRecord(record)
     }
 
     fun playRecord(record: VoiceOverRecord): Boolean {
-        val file = File(record.audioFilePath)
-        if (!file.exists() || file.length() == 0L) {
-            return false
+        return playFile(
+            file = File(record.audioFilePath),
+            recordId = record.id,
+            title = record.title,
+            voiceLabel = record.voiceLabel,
+            fallbackDurationMs = record.durationMs,
+        )
+    }
+
+    fun playPreviewFile(
+        file: File,
+        title: String,
+        voiceLabel: String,
+        previewKeyId: Long = PREVIEW_RECORD_ID,
+    ): Boolean {
+        val current = _playbackState.value
+        if (current.activeRecordId == previewKeyId && current.activeTitle == title && mediaPlayer != null) {
+            if (current.isPlaying) pause() else resume()
+            return true
         }
+        return playFile(
+            file = file,
+            recordId = previewKeyId,
+            title = title,
+            voiceLabel = voiceLabel,
+            fallbackDurationMs = 0L,
+        )
+    }
+
+    private fun playFile(
+        file: File,
+        recordId: Long,
+        title: String,
+        voiceLabel: String,
+        fallbackDurationMs: Long,
+    ): Boolean {
+        if (!file.exists() || file.length() == 0L) return false
         stop()
         return try {
             val player = MediaPlayer().apply {
@@ -65,12 +94,12 @@ class AudioPlayerManager {
             }
             mediaPlayer = player
             _playbackState.value = AudioPlaybackState(
-                activeRecordId = record.id,
-                activeTitle = record.title,
-                activeVoiceLabel = record.voiceLabel,
+                activeRecordId = recordId,
+                activeTitle = title,
+                activeVoiceLabel = voiceLabel,
                 isPlaying = true,
                 positionMs = 0L,
-                durationMs = player.duration.toLong().coerceAtLeast(record.durationMs),
+                durationMs = player.duration.toLong().coerceAtLeast(fallbackDurationMs),
             )
             startTicker()
             true
@@ -82,9 +111,7 @@ class AudioPlayerManager {
 
     fun pause() {
         val player = mediaPlayer ?: return
-        if (player.isPlaying) {
-            runCatching { player.pause() }
-        }
+        if (player.isPlaying) runCatching { player.pause() }
         tickerJob?.cancel()
         _playbackState.value = _playbackState.value.copy(isPlaying = false)
     }
@@ -108,12 +135,8 @@ class AudioPlayerManager {
     fun stop() {
         tickerJob?.cancel()
         tickerJob = null
-        runCatching {
-            mediaPlayer?.stop()
-        }
-        runCatching {
-            mediaPlayer?.release()
-        }
+        runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.release() }
         mediaPlayer = null
         _playbackState.value = AudioPlaybackState()
     }
@@ -135,5 +158,10 @@ class AudioPlayerManager {
 
     fun release() {
         stop()
+    }
+
+    companion object {
+        const val PREVIEW_RECORD_ID = -101L
+        const val REFERENCE_RECORD_ID = -102L
     }
 }

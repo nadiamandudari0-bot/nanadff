@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -69,9 +70,9 @@ import com.example.R
 import com.example.audio.WavUtils
 import com.example.data.local.VoiceOverRecord
 import com.example.data.model.AudioPlaybackState
+import com.example.data.model.VoiceSourceType
 import com.example.ui.LibraryFilter
 import com.example.ui.components.StaticAudioWaveform
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,6 +80,7 @@ import java.util.Locale
 @Composable
 fun LibraryScreen(
     records: List<VoiceOverRecord>,
+    referenceAudioPath: String,
     searchQuery: String,
     activeFilter: LibraryFilter,
     playbackState: AudioPlaybackState,
@@ -87,6 +89,7 @@ fun LibraryScreen(
     onTogglePlay: (VoiceOverRecord) -> Unit,
     onSeek: (Float) -> Unit,
     onToggleFavorite: (VoiceOverRecord) -> Unit,
+    onSetAsReference: (VoiceOverRecord) -> Unit,
     onLoadToStudio: (VoiceOverRecord) -> Unit,
     onExportMusic: (VoiceOverRecord) -> Unit,
     onShare: (VoiceOverRecord) -> Unit,
@@ -100,14 +103,17 @@ fun LibraryScreen(
         records.filter { record ->
             val matchesFilter = when (activeFilter) {
                 LibraryFilter.ALL -> true
+                LibraryFilter.DUBBING -> record.resolvedSourceType == VoiceSourceType.DUBBING ||
+                    record.resolvedSourceType == VoiceSourceType.REFERENCE
+                LibraryFilter.AI_CLONE -> record.resolvedSourceType == VoiceSourceType.AI_CLONE
                 LibraryFilter.FAVORITES -> record.isFavorite
-                LibraryFilter.PLAYABLE -> File(record.audioFilePath).exists()
             }
             val q = searchQuery.trim()
             val matchesQuery = q.isEmpty() ||
                 record.title.contains(q, ignoreCase = true) ||
                 record.scriptText.contains(q, ignoreCase = true) ||
-                record.voiceLabel.contains(q, ignoreCase = true)
+                record.voiceLabel.contains(q, ignoreCase = true) ||
+                record.effectName.contains(q, ignoreCase = true)
             matchesFilter && matchesQuery
         }
     }
@@ -118,18 +124,14 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.library_delete_confirm_title)) },
-            text = {
-                Text(stringResource(R.string.library_delete_confirm_body, record.title))
-            },
+            text = { Text(stringResource(R.string.library_delete_confirm_body, record.title)) },
             confirmButton = {
                 Button(
                     onClick = {
                         onDelete(record)
                         pendingDelete = null
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_delete_button"),
                 ) {
                     Text(stringResource(R.string.library_delete))
@@ -156,19 +158,15 @@ fun LibraryScreen(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.library_title), style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        text = stringResource(R.string.library_title),
-                        style = MaterialTheme.typography.headlineLarge,
-                    )
-                    Text(
-                        text = "Semua file WAV tersimpan lokal di perangkatmu.",
+                        text = "Rekaman dubbing, sampel referensi AI, dan ekspor WAV lokal.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            // Stats Strip
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -188,7 +186,7 @@ fun LibraryScreen(
                     )
                     StatTile(
                         label = stringResource(R.string.library_stat_credits),
-                        value = stringResource(R.string.library_unlimited_symbol),
+                        value = "∞",
                         accentColor = MaterialTheme.colorScheme.secondary,
                         isInfinite = true,
                         modifier = Modifier.weight(1f),
@@ -196,7 +194,6 @@ fun LibraryScreen(
                 }
             }
 
-            // Search & Filter Bar
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -204,11 +201,7 @@ fun LibraryScreen(
                         onValueChange = onSearchChange,
                         placeholder = { Text(stringResource(R.string.library_search_hint)) },
                         leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -225,15 +218,16 @@ fun LibraryScreen(
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(LibraryFilter.entries) { filter ->
-                            val labelRes = when (filter) {
-                                LibraryFilter.ALL -> R.string.library_filter_all
-                                LibraryFilter.FAVORITES -> R.string.library_filter_favorites
-                                LibraryFilter.PLAYABLE -> R.string.library_filter_with_audio
+                            val label = when (filter) {
+                                LibraryFilter.ALL -> "Semua"
+                                LibraryFilter.DUBBING -> "Dubbing"
+                                LibraryFilter.AI_CLONE -> "AI Klon"
+                                LibraryFilter.FAVORITES -> "Favorit"
                             }
                             FilterChip(
                                 selected = activeFilter == filter,
                                 onClick = { onFilterChange(filter) },
-                                label = { Text(stringResource(labelRes)) },
+                                label = { Text(label) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -247,25 +241,24 @@ fun LibraryScreen(
 
             if (filteredRecords.isEmpty()) {
                 item {
-                    EmptyLibraryCard(
-                        hasRecords = records.isNotEmpty(),
-                        onOpenStudio = onOpenStudio,
-                    )
+                    EmptyLibraryCard(hasRecords = records.isNotEmpty(), onOpenStudio = onOpenStudio)
                 }
             } else {
                 items(filteredRecords, key = { it.id }) { record ->
                     val isActive = playbackState.activeRecordId == record.id
+                    val isCurrentRef = referenceAudioPath.isNotBlank() &&
+                        referenceAudioPath == record.audioFilePath
                     VoiceOverCard(
                         record = record,
                         isActive = isActive,
                         isPlaying = isActive && playbackState.isPlaying,
+                        isReferenceSelected = isCurrentRef,
                         progress = if (isActive) playbackState.progress else 0f,
                         positionMs = if (isActive) playbackState.positionMs else 0L,
                         onTogglePlay = { onTogglePlay(record) },
-                        onSeek = { fraction ->
-                            if (isActive) onSeek(fraction) else onTogglePlay(record)
-                        },
+                        onSeek = { fraction -> if (isActive) onSeek(fraction) else onTogglePlay(record) },
                         onToggleFavorite = { onToggleFavorite(record) },
+                        onSetAsReference = { onSetAsReference(record) },
                         onLoadToStudio = { onLoadToStudio(record) },
                         onExportMusic = { onExportMusic(record) },
                         onShare = { onShare(record) },
@@ -281,7 +274,7 @@ fun LibraryScreen(
 private fun StatTile(
     label: String,
     value: String,
-    accentColor: androidx.compose.ui.graphics.Color,
+    accentColor: Color,
     modifier: Modifier = Modifier,
     isInfinite: Boolean = false,
 ) {
@@ -296,22 +289,12 @@ private fun StatTile(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (isInfinite) {
-                Icon(
-                    imageVector = Icons.Rounded.AllInclusive,
-                    contentDescription = "Tanpa batas",
-                    tint = accentColor,
-                    modifier = Modifier.size(22.dp),
-                )
+                Icon(Icons.Rounded.AllInclusive, "Tanpa batas", tint = accentColor, modifier = Modifier.size(22.dp))
             } else {
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = accentColor,
-                    maxLines = 1,
-                )
+                Text(value, style = MaterialTheme.typography.titleLarge, color = accentColor, maxLines = 1)
             }
             Text(
-                text = label,
+                label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -355,11 +338,7 @@ private fun EmptyLibraryCard(
                     .clip(RoundedCornerShape(18.dp)),
             )
             Text(
-                text = if (hasRecords) {
-                    "Tidak Ada Hasil Cocok"
-                } else {
-                    stringResource(R.string.library_empty_title)
-                },
+                text = if (hasRecords) "Tidak Ada Hasil Cocok" else stringResource(R.string.library_empty_title),
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center,
             )
@@ -367,7 +346,7 @@ private fun EmptyLibraryCard(
                 text = if (hasRecords) {
                     "Coba ubah kata kunci pencarian atau pilih filter Semua."
                 } else {
-                    stringResource(R.string.library_empty_body)
+                    "Rekam dubbing suara aslimu atau buat audio WAV dari Studio untuk disimpan di sini."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -381,11 +360,7 @@ private fun EmptyLibraryCard(
                         .heightIn(min = 48.dp)
                         .testTag("empty_library_cta"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Icon(Icons.Rounded.Mic, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.library_empty_cta))
                 }
@@ -399,11 +374,13 @@ private fun VoiceOverCard(
     record: VoiceOverRecord,
     isActive: Boolean,
     isPlaying: Boolean,
+    isReferenceSelected: Boolean,
     progress: Float,
     positionMs: Long,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
     onToggleFavorite: () -> Unit,
+    onSetAsReference: () -> Unit,
     onLoadToStudio: () -> Unit,
     onExportMusic: () -> Unit,
     onShare: () -> Unit,
@@ -413,6 +390,20 @@ private fun VoiceOverCard(
         SimpleDateFormat("dd MMM • HH:mm", Locale.forLanguageTag("id-ID")).format(Date(record.createdAt))
     }
     val peaks = remember(record.waveformPeaks) { record.parsedWaveform() }
+    val sourceType = record.resolvedSourceType
+
+    val badgeContainerColor = when (sourceType) {
+        VoiceSourceType.DUBBING -> MaterialTheme.colorScheme.primaryContainer
+        VoiceSourceType.REFERENCE -> MaterialTheme.colorScheme.secondaryContainer
+        VoiceSourceType.AI_CLONE -> MaterialTheme.colorScheme.tertiaryContainer
+        VoiceSourceType.TTS -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val badgeTextColor = when (sourceType) {
+        VoiceSourceType.DUBBING -> MaterialTheme.colorScheme.onPrimaryContainer
+        VoiceSourceType.REFERENCE -> MaterialTheme.colorScheme.onSecondaryContainer
+        VoiceSourceType.AI_CLONE -> MaterialTheme.colorScheme.onTertiaryContainer
+        VoiceSourceType.TTS -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Surface(
         modifier = Modifier
@@ -421,12 +412,8 @@ private fun VoiceOverCard(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
+            if (isActive) 1.5.dp else 1.dp,
+            if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
         ),
     ) {
         Column(
@@ -441,13 +428,7 @@ private fun VoiceOverCard(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (isActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer
-                            },
-                        )
+                        .background(if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer)
                         .clickable { onTogglePlay() }
                         .testTag("play_record_${record.id}"),
                     contentAlignment = Alignment.Center,
@@ -455,18 +436,46 @@ private fun VoiceOverCard(
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isPlaying) "Jeda audio" else "Putar audio",
-                        tint = if (isActive) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
+                        tint = if (isActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(26.dp),
                     )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = badgeContainerColor,
+                        ) {
+                            Text(
+                                text = sourceType.badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeTextColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (isReferenceSelected) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = "REF AKTIF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = record.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -474,7 +483,7 @@ private fun VoiceOverCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${record.presetName} • ${record.voiceLabel} • $dateText",
+                        text = "${record.effectName.ifBlank { record.presetName }} • $dateText",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -487,22 +496,13 @@ private fun VoiceOverCard(
                     modifier = Modifier.testTag("fav_record_${record.id}"),
                 ) {
                     Icon(
-                        imageVector = if (record.isFavorite) {
-                            Icons.Rounded.Star
-                        } else {
-                            Icons.Outlined.StarBorder
-                        },
+                        imageVector = if (record.isFavorite) Icons.Rounded.Star else Icons.Outlined.StarBorder,
                         contentDescription = if (record.isFavorite) "Hapus dari favorit" else "Tandai favorit",
-                        tint = if (record.isFavorite) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        tint = if (record.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            // Script snippet
             Text(
                 text = record.scriptText,
                 style = MaterialTheme.typography.bodySmall,
@@ -511,7 +511,6 @@ private fun VoiceOverCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            // Real decoded WAV Waveform Scrubber
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -536,11 +535,7 @@ private fun VoiceOverCard(
                             WavUtils.formatDuration(record.durationMs)
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = "${WavUtils.formatFileSize(record.fileSizeBytes)} • WAV",
@@ -550,21 +545,31 @@ private fun VoiceOverCard(
                 }
             }
 
-            // Action Row (all >= 48.dp touch targets)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     IconButton(
                         onClick = onLoadToStudio,
                         modifier = Modifier.testTag("edit_record_${record.id}"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.library_load_studio),
+                            Icons.Rounded.Edit,
+                            stringResource(R.string.library_load_studio),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onSetAsReference,
+                        modifier = Modifier.testTag("set_ref_${record.id}"),
+                    ) {
+                        Icon(
+                            Icons.Rounded.BookmarkAdded,
+                            "Jadikan sampel referensi AI",
+                            tint = if (isReferenceSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -573,8 +578,8 @@ private fun VoiceOverCard(
                         modifier = Modifier.testTag("export_music_${record.id}"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.LibraryMusic,
-                            contentDescription = stringResource(R.string.library_save_music),
+                            Icons.Rounded.LibraryMusic,
+                            stringResource(R.string.library_save_music),
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(20.dp),
                         )
@@ -584,8 +589,8 @@ private fun VoiceOverCard(
                         modifier = Modifier.testTag("share_record_${record.id}"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = stringResource(R.string.library_share),
+                            Icons.Rounded.Share,
+                            stringResource(R.string.library_share),
                             tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(20.dp),
                         )
@@ -596,8 +601,8 @@ private fun VoiceOverCard(
                     modifier = Modifier.testTag("delete_record_${record.id}"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.library_delete),
+                        Icons.Rounded.DeleteOutline,
+                        stringResource(R.string.library_delete),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(20.dp),
                     )

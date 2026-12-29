@@ -2,6 +2,7 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.data.model.VoiceSourceType
 
 @Entity(tableName = "voice_over_records")
 data class VoiceOverRecord(
@@ -20,7 +21,12 @@ data class VoiceOverRecord(
     val waveformPeaks: String,
     val createdAt: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false,
+    val sourceType: String = VoiceSourceType.TTS.dbValue,
+    val effectName: String = "",
 ) {
+    val resolvedSourceType: VoiceSourceType
+        get() = VoiceSourceType.fromDb(sourceType)
+
     fun parsedWaveform(): List<Float> {
         if (waveformPeaks.isBlank()) return emptyList()
         return waveformPeaks.split(",").mapNotNull { it.toFloatOrNull()?.coerceIn(0.08f, 1f) }

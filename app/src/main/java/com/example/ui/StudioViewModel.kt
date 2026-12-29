@@ -4,16 +4,23 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
+import com.example.audio.AudioEffectsProcessor
+import com.example.audio.AudioPlayerManager
+import com.example.audio.CustomVoiceCloneClient
 import com.example.audio.WavUtils
 import com.example.data.local.StudioSettings
 import com.example.data.local.VoiceOverRecord
 import com.example.data.model.AudioPlaybackState
+import com.example.data.model.CharacterEffect
 import com.example.data.model.PreviewState
+import com.example.data.model.RecordingState
 import com.example.data.model.ScriptTemplate
+import com.example.data.model.StudioMode
 import com.example.data.model.StudioPresets
 import com.example.data.model.TtsEngineState
 import com.example.data.model.VoiceOption
 import com.example.data.model.VoicePreset
+import com.example.data.model.VoiceSourceType
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,6 +28,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,18 +42,23 @@ enum class AppTab {
 
 enum class LibraryFilter {
     ALL,
+    DUBBING,
+    AI_CLONE,
     FAVORITES,
-    PLAYABLE,
 }
 
 data class StudioUiState(
+    val studioMode: StudioMode = StudioMode.DUBBING,
     val title: String = "",
     val scriptText: String = "",
+    val teleprompterLarge: Boolean = false,
     val selectedVoice: VoiceOption? = null,
     val selectedPresetId: String = StudioPresets.default.id,
+    val selectedEffect: CharacterEffect = CharacterEffect.NATURAL,
     val pitch: Float = StudioPresets.default.pitch,
     val speechRate: Float = StudioPresets.default.speechRate,
     val isExporting: Boolean = false,
+    val isGeneratingAiClone: Boolean = false,
     val searchQuery: String = "",
     val libraryFilter: LibraryFilter = LibraryFilter.ALL,
     val currentTab: AppTab = AppTab.STUDIO,
@@ -60,7 +73,6 @@ data class StudioUiState(
     val estimatedDurationMs: Long
         get() {
             if (wordCount == 0) return 0L
-            // ~140 words/min baseline for natural Indonesian speech adjusted by speechRate
             val wordsPerSecond = (140.0 / 60.0) * speechRate.coerceIn(0.4f, 2.5f)
             return ((wordCount / wordsPerSecond) * 1000.0).toLong().coerceAtLeast(1000L)
         }
@@ -81,6 +93,26 @@ class StudioViewModel(
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
+
+    private val _recordingExtras = MutableStateFlow(RecordingState())
+    val recordingState: StateFlow<RecordingState> = combine(
+        container.voiceRecorder.isRecording,
+        container.voiceRecorder.elapsedMs,
+        container.voiceRecorder.liveAmplitude,
+        container.voiceRecorder.liveBars,
+        _recordingExtras,
+    ) { isRec, elapsed, amp, bars, extras ->
+        extras.copy(
+            isRecording = isRec,
+            elapsedMs = elapsed,
+            liveAmplitude = amp,
+            liveBars = bars,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = RecordingState(),
+    )
 
     val engineState: StateFlow<TtsEngineState> = container.ttsEngine.engineState
     val previewState: StateFlow<PreviewState> = container.ttsEngine.previewState
@@ -138,6 +170,15 @@ class StudioViewModel(
         _uiState.update { it.copy(currentTab = tab) }
     }
 
+    fun selectStudioMode(mode: StudioMode) {
+        container.ttsEngine.stopPreview()
+        _uiState.update { it.copy(studioMode = mode) }
+    }
+
+    fun toggleTeleprompterSize() {
+        _uiState.update { it.copy(teleprompterLarge = !it.teleprompterLarge) }
+    }
+
     fun updateTitle(value: String) {
         _uiState.update { it.copy(title = value) }
     }
@@ -154,12 +195,7 @@ class StudioViewModel(
     fun appendPauseMarker() {
         _uiState.update { state ->
             val current = state.scriptText
-            val separator = when {
-                current.isEmpty() -> ""
-                current.endsWith(" ") || current.endsWith("\n") -> "... "
-                else -> "... "
-            }
-            state.copy(scriptText = current + separator)
+            state.copy(scriptText = "$current... ")
         }
     }
 
@@ -176,6 +212,351 @@ class StudioViewModel(
         }
     }
 
+    // ---- DUBBING & REAL CHARACTER EFFECTS ----
+
+    fun startVoiceRecording() {
+        container.ttsEngine.stopPreview()
+        container.audioPlayer.stop()
+
+        val tempDir = File(getApplication<Application>().cacheDir, "dubbing_temp").apply { mkdirs() }
+        val rawFile = File(tempDir, "raw_${System.currentTimeMillis()}.wav")
+
+        val res = container.voiceRecorder.startRecording(rawFile)
+        res.onFailure { err ->
+            _events.tryEmit(UiEvent.ShowMessage(err.message ?: "Tidak bisa mulai merekam."))
+        }
+    }
+
+    fun stopVoiceRecording() {
+        viewModelScope.launch {
+            val result = container.voiceRecorder.stopRecording()
+            result.fold(
+                onSuccess = { recorded ->
+                    _recordingExtras.update {
+                        it.copy(
+                            lastRawFilePath = recorded.file.absolutePath,
+                            lastProcessedFilePath = recorded.file.absolutePath,
+                            lastProcessedDurationMs = recorded.durationMs,
+                            isProcessingEffect = true,
+                        )
+                    }
+                    applyCharacterEffectInternal(recorded.file, _uiState.value.selectedEffect)
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.ShowMessage(err.message ?: "Rekaman gagal disimpan."))
+                },
+            )
+        }
+    }
+
+    fun selectCharacterEffect(effect: CharacterEffect) {
+        _uiState.update { it.copy(selectedEffect = effect) }
+        val rawPath = _recordingExtras.value.lastRawFilePath ?: return
+        val rawFile = File(rawPath)
+        if (!rawFile.exists()) return
+        if (container.voiceRecorder.isRecording.value) return
+        viewModelScope.launch {
+            applyCharacterEffectInternal(rawFile, effect)
+        }
+    }
+
+    private suspend fun applyCharacterEffectInternal(rawFile: File, effect: CharacterEffect) {
+        container.audioPlayer.stop()
+        _recordingExtras.update { it.copy(isProcessingEffect = true) }
+        val tempDir = File(getApplication<Application>().cacheDir, "dubbing_temp").apply { mkdirs() }
+        val processedFile = File(tempDir, "fx_${effect.id}_${System.currentTimeMillis()}.wav")
+
+        val result = AudioEffectsProcessor.applyEffect(rawFile, processedFile, effect)
+        result.fold(
+            onSuccess = { outFile ->
+                val meta = WavUtils.analyzeAudioFile(outFile)
+                val peaks = if (meta.waveformPeaksCsv.isBlank()) {
+                    emptyList()
+                } else {
+                    meta.waveformPeaksCsv.split(",").mapNotNull { it.toFloatOrNull() }
+                }
+                _recordingExtras.update {
+                    it.copy(
+                        lastProcessedFilePath = outFile.absolutePath,
+                        lastProcessedDurationMs = meta.durationMs,
+                        lastProcessedPeaks = peaks,
+                        isProcessingEffect = false,
+                    )
+                }
+            },
+            onFailure = { err ->
+                _recordingExtras.update { it.copy(isProcessingEffect = false) }
+                _events.tryEmit(UiEvent.ShowMessage(err.message ?: "Gagal memproses efek karakter."))
+            },
+        )
+    }
+
+    fun togglePreviewRecordedTake() {
+        val processedPath = _recordingExtras.value.lastProcessedFilePath
+        if (processedPath.isNullOrBlank()) {
+            _events.tryEmit(UiEvent.ShowMessage("Belum ada rekaman suara untuk diputar."))
+            return
+        }
+        val file = File(processedPath)
+        if (!file.exists()) {
+            _events.tryEmit(UiEvent.ShowMessage("File rekaman sudah tidak tersedia."))
+            return
+        }
+        container.ttsEngine.stopPreview()
+        val effectLabel = _uiState.value.selectedEffect.label
+        container.audioPlayer.playPreviewFile(
+            file = file,
+            title = _uiState.value.title.ifBlank { "Pratinjau Dubbing" },
+            voiceLabel = "Suara Asli • $effectLabel",
+            previewKeyId = AudioPlayerManager.PREVIEW_RECORD_ID,
+        )
+    }
+
+    fun discardCurrentRecording() {
+        container.audioPlayer.stop()
+        val rawPath = _recordingExtras.value.lastRawFilePath
+        val procPath = _recordingExtras.value.lastProcessedFilePath
+        runCatching { if (rawPath != null) File(rawPath).delete() }
+        runCatching { if (procPath != null) File(procPath).delete() }
+        _recordingExtras.value = RecordingState()
+    }
+
+    fun saveRecordedDubbingToLibrary() {
+        val processedPath = _recordingExtras.value.lastProcessedFilePath
+        if (processedPath.isNullOrBlank()) {
+            _events.tryEmit(UiEvent.ShowMessage("Rekam suara dulu sebelum menyimpan."))
+            return
+        }
+        val sourceFile = File(processedPath)
+        if (!sourceFile.exists() || sourceFile.length() <= 44L) {
+            _events.tryEmit(UiEvent.ShowMessage("File rekaman tidak valid."))
+            return
+        }
+        val state = _uiState.value
+        val finalTitle = state.title.trim().ifBlank { "Dubbing ${state.selectedEffect.label}" }
+        val scriptLabel = state.scriptText.trim().ifBlank { "(Rekaman suara asli tanpa naskah)" }
+        val permanentFile = File(
+            WavUtils.voiceoversDir(getApplication()),
+            "dub_${WavUtils.sanitizeFileName(finalTitle)}_${System.currentTimeMillis()}.wav",
+        )
+
+        viewModelScope.launch {
+            runCatching {
+                sourceFile.copyTo(permanentFile, overwrite = true)
+            }.fold(
+                onSuccess = { savedFile ->
+                    val meta = WavUtils.analyzeAudioFile(savedFile)
+                    val record = VoiceOverRecord(
+                        title = finalTitle,
+                        scriptText = scriptLabel,
+                        voiceName = "user_mic",
+                        voiceLabel = "Suara Asli",
+                        languageLabel = "Mikrofon",
+                        pitch = state.selectedEffect.pitchFactor,
+                        speechRate = 1.0f,
+                        presetName = state.selectedEffect.label,
+                        audioFilePath = savedFile.absolutePath,
+                        durationMs = meta.durationMs,
+                        fileSizeBytes = meta.fileSizeBytes,
+                        waveformPeaks = meta.waveformPeaksCsv,
+                        sourceType = VoiceSourceType.DUBBING.dbValue,
+                        effectName = state.selectedEffect.label,
+                    )
+                    val id = container.repository.saveRecord(record)
+                    _events.tryEmit(UiEvent.ShowMessage("Dubbing \"$finalTitle\" disimpan ke Pustaka!"))
+                    container.audioPlayer.playRecord(record.copy(id = id))
+                },
+                onFailure = {
+                    _events.tryEmit(UiEvent.ShowMessage("Gagal menyimpan file dubbing."))
+                },
+            )
+        }
+    }
+
+    fun saveCurrentRecordingAsReference() {
+        val rawPath = _recordingExtras.value.lastRawFilePath
+        if (rawPath.isNullOrBlank()) {
+            _events.tryEmit(UiEvent.ShowMessage("Rekam suara asli dulu (5–15 detik suara jernih)."))
+            return
+        }
+        val rawFile = File(rawPath)
+        if (!rawFile.exists() || rawFile.length() <= 44L) {
+            _events.tryEmit(UiEvent.ShowMessage("File rekaman tidak ditemukan."))
+            return
+        }
+        val refFile = File(
+            WavUtils.voiceoversDir(getApplication()),
+            "ref_voice_${System.currentTimeMillis()}.wav",
+        )
+        val label = _uiState.value.title.trim().ifBlank { "Referensi Suaraku" }
+        val transcript = _uiState.value.scriptText.trim()
+
+        viewModelScope.launch {
+            val fxRes = AudioEffectsProcessor.applyEffect(rawFile, refFile, CharacterEffect.NATURAL)
+            fxRes.fold(
+                onSuccess = { outFile ->
+                    container.preferences.saveReferenceVoice(
+                        path = outFile.absolutePath,
+                        label = label,
+                        transcript = transcript,
+                    )
+                    val meta = WavUtils.analyzeAudioFile(outFile)
+                    container.repository.saveRecord(
+                        VoiceOverRecord(
+                            title = "Referensi: $label",
+                            scriptText = transcript.ifBlank { "Sampel referensi suara pribadi" },
+                            voiceName = "user_reference",
+                            voiceLabel = "Referensi AI",
+                            languageLabel = "Suara Pribadi",
+                            pitch = 1.0f,
+                            speechRate = 1.0f,
+                            presetName = "Asli Studio",
+                            audioFilePath = outFile.absolutePath,
+                            durationMs = meta.durationMs,
+                            fileSizeBytes = meta.fileSizeBytes,
+                            waveformPeaks = meta.waveformPeaksCsv,
+                            sourceType = VoiceSourceType.REFERENCE.dbValue,
+                            effectName = "Asli Studio",
+                        ),
+                    )
+                    _events.tryEmit(UiEvent.ShowMessage("Disimpan sebagai Sampel Referensi Suara AI!"))
+                },
+                onFailure = {
+                    _events.tryEmit(UiEvent.ShowMessage("Gagal menyiapkan sampel referensi suara."))
+                },
+            )
+        }
+    }
+
+    fun setRecordAsReference(record: VoiceOverRecord) {
+        val file = File(record.audioFilePath)
+        if (!file.exists()) {
+            _events.tryEmit(UiEvent.ShowMessage("File audio tidak ditemukan di perangkat."))
+            return
+        }
+        viewModelScope.launch {
+            container.preferences.saveReferenceVoice(
+                path = file.absolutePath,
+                label = record.title,
+                transcript = record.scriptText,
+            )
+            _events.tryEmit(UiEvent.ShowMessage("\"${record.title}\" dijadikan Sampel Referensi AI!"))
+        }
+    }
+
+    fun togglePlayReferenceVoice() {
+        val refPath = settings.value.referenceAudioPath
+        if (refPath.isBlank()) {
+            _events.tryEmit(UiEvent.ShowMessage("Belum ada sampel referensi suara."))
+            return
+        }
+        val file = File(refPath)
+        if (!file.exists()) {
+            _events.tryEmit(UiEvent.ShowMessage("File sampel referensi tidak ditemukan."))
+            return
+        }
+        container.ttsEngine.stopPreview()
+        container.audioPlayer.playPreviewFile(
+            file = file,
+            title = settings.value.referenceAudioLabel.ifBlank { "Sampel Referensi" },
+            voiceLabel = "Referensi Suara AI",
+            previewKeyId = AudioPlayerManager.REFERENCE_RECORD_ID,
+        )
+    }
+
+    fun clearReferenceVoice() {
+        viewModelScope.launch {
+            container.preferences.clearReferenceVoice()
+            _events.tryEmit(UiEvent.ShowMessage("Referensi suara dihapus."))
+        }
+    }
+
+    // ---- CUSTOM SELF-HOSTED AI VOICE CLONING ----
+
+    fun saveCustomServerConfig(url: String, apiKey: String) {
+        viewModelScope.launch {
+            container.preferences.saveCustomServerConfig(url, apiKey)
+            _events.tryEmit(
+                UiEvent.ShowMessage(
+                    if (url.isBlank()) "URL server AI dikosongkan." else "Pengaturan server AI disimpan!",
+                ),
+            )
+        }
+    }
+
+    fun generateAiClonedVoice() {
+        val state = _uiState.value
+        if (state.isGeneratingAiClone) return
+        val prefs = settings.value
+        if (prefs.customServerUrl.isBlank()) {
+            _events.tryEmit(UiEvent.ShowMessage("Atur URL Server AI kustom dulu di Pengaturan."))
+            selectTab(AppTab.SETTINGS)
+            return
+        }
+        if (prefs.referenceAudioPath.isBlank() || !File(prefs.referenceAudioPath).exists()) {
+            _events.tryEmit(UiEvent.ShowMessage("Rekam sampel referensi suara dulu di mode Dubbing."))
+            selectStudioMode(StudioMode.DUBBING)
+            return
+        }
+        val script = state.scriptText.trim()
+        if (script.isEmpty()) {
+            _events.tryEmit(UiEvent.ShowMessage("Tulis naskah animasi yang ingin dibacakan AI."))
+            return
+        }
+
+        container.audioPlayer.stop()
+        _uiState.update { it.copy(isGeneratingAiClone = true) }
+
+        val finalTitle = state.title.trim().ifBlank { "AI Klon ${prefs.referenceAudioLabel.take(16)}" }
+        val outputFile = File(
+            WavUtils.voiceoversDir(getApplication()),
+            "ai_${WavUtils.sanitizeFileName(finalTitle)}_${System.currentTimeMillis()}.wav",
+        )
+
+        viewModelScope.launch {
+            val result = CustomVoiceCloneClient.generateClonedVoice(
+                serverUrl = prefs.customServerUrl,
+                apiKey = prefs.customServerApiKey,
+                text = script,
+                referenceAudioFile = File(prefs.referenceAudioPath),
+                referenceTranscript = prefs.referenceTranscript,
+                outputFile = outputFile,
+            )
+            result.fold(
+                onSuccess = { wavFile ->
+                    val meta = WavUtils.analyzeAudioFile(wavFile)
+                    val record = VoiceOverRecord(
+                        title = finalTitle,
+                        scriptText = script,
+                        voiceName = "ai_clone",
+                        voiceLabel = "AI • ${prefs.referenceAudioLabel.ifBlank { "Suaraku" }}",
+                        languageLabel = "Server Pribadi",
+                        pitch = 1.0f,
+                        speechRate = 1.0f,
+                        presetName = "AI Klon",
+                        audioFilePath = wavFile.absolutePath,
+                        durationMs = meta.durationMs.coerceAtLeast(state.estimatedDurationMs),
+                        fileSizeBytes = meta.fileSizeBytes,
+                        waveformPeaks = meta.waveformPeaksCsv,
+                        sourceType = VoiceSourceType.AI_CLONE.dbValue,
+                        effectName = "AI Klon",
+                    )
+                    val id = container.repository.saveRecord(record)
+                    _uiState.update { it.copy(isGeneratingAiClone = false) }
+                    _events.tryEmit(UiEvent.ShowMessage("Suara AI \"$finalTitle\" selesai & disimpan!"))
+                    container.audioPlayer.playRecord(record.copy(id = id))
+                },
+                onFailure = { error ->
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                    _uiState.update { it.copy(isGeneratingAiClone = false) }
+                    _events.tryEmit(UiEvent.ShowMessage(error.message ?: "Gagal terhubung ke server AI."))
+                },
+            )
+        }
+    }
+
+    // ---- BUILT-IN DEVICE TTS ----
+
     fun openVoicePicker() {
         _uiState.update { it.copy(showVoicePickerSheet = true) }
     }
@@ -186,9 +567,7 @@ class StudioViewModel(
 
     fun selectVoice(voice: VoiceOption) {
         _uiState.update { it.copy(selectedVoice = voice, showVoicePickerSheet = false) }
-        viewModelScope.launch {
-            container.preferences.setLastVoiceName(voice.name)
-        }
+        viewModelScope.launch { container.preferences.setLastVoiceName(voice.name) }
     }
 
     fun applyPreset(preset: VoicePreset) {
@@ -203,19 +582,13 @@ class StudioViewModel(
 
     fun updatePitch(pitch: Float) {
         _uiState.update {
-            it.copy(
-                pitch = pitch.coerceIn(0.5f, 1.8f),
-                selectedPresetId = "custom",
-            )
+            it.copy(pitch = pitch.coerceIn(0.5f, 1.8f), selectedPresetId = "custom")
         }
     }
 
     fun updateSpeechRate(rate: Float) {
         _uiState.update {
-            it.copy(
-                speechRate = rate.coerceIn(0.5f, 2.0f),
-                selectedPresetId = "custom",
-            )
+            it.copy(speechRate = rate.coerceIn(0.5f, 2.0f), selectedPresetId = "custom")
         }
     }
 
@@ -258,10 +631,6 @@ class StudioViewModel(
         if (!started) {
             _events.tryEmit(UiEvent.ShowMessage("Mesin suara belum siap. Coba muat ulang di Pengaturan."))
         }
-    }
-
-    fun stopPreview() {
-        container.ttsEngine.stopPreview()
     }
 
     fun exportAndSaveAudio() {
@@ -318,23 +687,24 @@ class StudioViewModel(
                         durationMs = metadata.durationMs.coerceAtLeast(state.estimatedDurationMs),
                         fileSizeBytes = metadata.fileSizeBytes,
                         waveformPeaks = metadata.waveformPeaksCsv,
+                        sourceType = VoiceSourceType.TTS.dbValue,
+                        effectName = presetLabel,
                     )
                     val savedId = container.repository.saveRecord(record)
                     _uiState.update { it.copy(isExporting = false) }
                     _events.tryEmit(UiEvent.ShowMessage("Audio WAV \"$finalTitle\" disimpan ke Pustaka!"))
-                    // Auto-play the newly exported record so user immediately hears the result
                     container.audioPlayer.playRecord(record.copy(id = savedId))
                 },
                 onFailure = { error ->
                     runCatching { if (outputFile.exists()) outputFile.delete() }
                     _uiState.update { it.copy(isExporting = false) }
-                    _events.tryEmit(
-                        UiEvent.ShowMessage(error.message ?: "Gagal menyimpan file audio WAV."),
-                    )
+                    _events.tryEmit(UiEvent.ShowMessage(error.message ?: "Gagal menyimpan file audio WAV."))
                 },
             )
         }
     }
+
+    // ---- LIBRARY & SETTINGS ----
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
@@ -354,27 +724,19 @@ class StudioViewModel(
         container.audioPlayer.togglePlay(record)
     }
 
-    fun pauseActiveAudio() {
-        container.audioPlayer.pause()
-    }
+    fun pauseActiveAudio() = container.audioPlayer.pause()
 
     fun resumeActiveAudio() {
         container.ttsEngine.stopPreview()
         container.audioPlayer.resume()
     }
 
-    fun seekActiveAudio(fraction: Float) {
-        container.audioPlayer.seekTo(fraction)
-    }
+    fun seekActiveAudio(fraction: Float) = container.audioPlayer.seekTo(fraction)
 
-    fun stopActiveAudio() {
-        container.audioPlayer.stop()
-    }
+    fun stopActiveAudio() = container.audioPlayer.stop()
 
     fun toggleFavorite(record: VoiceOverRecord) {
-        viewModelScope.launch {
-            container.repository.toggleFavorite(record)
-        }
+        viewModelScope.launch { container.repository.toggleFavorite(record) }
     }
 
     fun deleteRecord(record: VoiceOverRecord) {
@@ -383,6 +745,9 @@ class StudioViewModel(
         }
         viewModelScope.launch {
             container.repository.deleteRecord(record)
+            if (settings.value.referenceAudioPath == record.audioFilePath) {
+                container.preferences.clearReferenceVoice()
+            }
             _events.tryEmit(UiEvent.ShowMessage("Rekaman \"${record.title}\" dihapus."))
         }
     }
@@ -394,8 +759,14 @@ class StudioViewModel(
         val matchingPreset = StudioPresets.all.firstOrNull {
             it.label.equals(record.presetName, ignoreCase = true)
         }
+        val targetMode = when (record.resolvedSourceType) {
+            VoiceSourceType.AI_CLONE -> StudioMode.AI_CLONE
+            VoiceSourceType.DUBBING, VoiceSourceType.REFERENCE -> StudioMode.DUBBING
+            VoiceSourceType.TTS -> StudioMode.TTS
+        }
         _uiState.update { state ->
             state.copy(
+                studioMode = targetMode,
                 title = record.title,
                 scriptText = record.scriptText,
                 selectedVoice = matchingVoice ?: state.selectedVoice,
@@ -416,12 +787,8 @@ class StudioViewModel(
                 displayTitle = record.title,
             )
             res.fold(
-                onSuccess = { path ->
-                    _events.tryEmit(UiEvent.ShowMessage("Tersimpan di $path"))
-                },
-                onFailure = {
-                    _events.tryEmit(UiEvent.ShowMessage("Gagal mengekspor ke folder Musik."))
-                },
+                onSuccess = { path -> _events.tryEmit(UiEvent.ShowMessage("Tersimpan di $path")) },
+                onFailure = { _events.tryEmit(UiEvent.ShowMessage("Gagal mengekspor ke folder Musik.")) },
             )
         }
     }
@@ -436,9 +803,7 @@ class StudioViewModel(
     }
 
     fun toggleDarkMode(enabled: Boolean) {
-        viewModelScope.launch {
-            container.preferences.setDarkMode(enabled)
-        }
+        viewModelScope.launch { container.preferences.setDarkMode(enabled) }
     }
 
     fun refreshTtsVoices() {
@@ -446,9 +811,7 @@ class StudioViewModel(
         _events.tryEmit(UiEvent.ShowMessage("Daftar suara perangkat disegarkan."))
     }
 
-    fun retryTtsEngine() {
-        container.ttsEngine.initialize()
-    }
+    fun retryTtsEngine() = container.ttsEngine.initialize()
 
     fun cleanupMissingRecords() {
         viewModelScope.launch {
@@ -463,6 +826,7 @@ class StudioViewModel(
     }
 
     override fun onCleared() {
+        container.voiceRecorder.cancelRecording()
         container.ttsEngine.stopPreview()
         super.onCleared()
     }

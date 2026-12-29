@@ -2,6 +2,40 @@ package com.example.data.model
 
 import java.util.Locale
 
+enum class StudioMode {
+    DUBBING,
+    AI_CLONE,
+    TTS,
+}
+
+enum class VoiceSourceType(val dbValue: String, val badgeLabel: String) {
+    DUBBING("DUBBING", "DUBBING"),
+    REFERENCE("REFERENCE", "REFERENSI"),
+    AI_CLONE("AI_CLONE", "AI KLON"),
+    TTS("TTS", "TTS HP"),
+    ;
+
+    companion object {
+        fun fromDb(value: String): VoiceSourceType =
+            entries.firstOrNull { it.dbValue.equals(value, ignoreCase = true) } ?: TTS
+    }
+}
+
+enum class CharacterEffect(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val pitchFactor: Float,
+) {
+    NATURAL("natural", "Asli Studio", "Jernih & seimbang", 1.0f),
+    CHILD("child", "Anak / Imut", "Ceria & ringan", 1.28f),
+    CHIPMUNK("chipmunk", "Kartun Lucu", "Tinggi & jenaka", 1.52f),
+    HERO("hero", "Berat / Hero", "Tegas & berwibawa", 0.82f),
+    MONSTER("monster", "Monster", "Dalam & dramatis", 0.64f),
+    RADIO("radio", "Radio / Robot", "Efek komunikasi", 1.0f),
+    ECHO("echo", "Gema / Gua", "Ruang besar", 1.0f),
+}
+
 data class VoicePreset(
     val id: String,
     val label: String,
@@ -50,6 +84,18 @@ data class PreviewState(
     val spokenRangeEnd: Int = -1,
 )
 
+data class RecordingState(
+    val isRecording: Boolean = false,
+    val elapsedMs: Long = 0L,
+    val liveAmplitude: Float = 0f,
+    val liveBars: List<Float> = emptyList(),
+    val lastRawFilePath: String? = null,
+    val lastProcessedFilePath: String? = null,
+    val lastProcessedDurationMs: Long = 0L,
+    val lastProcessedPeaks: List<Float> = emptyList(),
+    val isProcessingEffect: Boolean = false,
+)
+
 data class AudioPlaybackState(
     val activeRecordId: Long? = null,
     val activeTitle: String = "",
@@ -64,89 +110,52 @@ data class AudioPlaybackState(
 
 object StudioPresets {
     val all: List<VoicePreset> = listOf(
-        VoicePreset(
-            id = "natural",
-            label = "Natural",
-            subtitle = "Seimbang & santai",
-            pitch = 1.0f,
-            speechRate = 1.0f,
-        ),
-        VoicePreset(
-            id = "narator",
-            label = "Narator",
-            subtitle = "Tenang & jelas",
-            pitch = 0.90f,
-            speechRate = 0.90f,
-        ),
-        VoicePreset(
-            id = "berita",
-            label = "Berita",
-            subtitle = "Tegas & formal",
-            pitch = 0.96f,
-            speechRate = 1.08f,
-        ),
-        VoicePreset(
-            id = "reels",
-            label = "Reels",
-            subtitle = "Cepat & dinamis",
-            pitch = 1.06f,
-            speechRate = 1.24f,
-        ),
-        VoicePreset(
-            id = "sinematik",
-            label = "Sinematik",
-            subtitle = "Dalam & dramatis",
-            pitch = 0.78f,
-            speechRate = 0.84f,
-        ),
-        VoicePreset(
-            id = "ceria",
-            label = "Ceria",
-            subtitle = "Hangat & iklan",
-            pitch = 1.18f,
-            speechRate = 1.12f,
-        ),
+        VoicePreset("natural", "Natural", "Seimbang & santai", 1.0f, 1.0f),
+        VoicePreset("narator", "Narator", "Tenang & jelas", 0.90f, 0.90f),
+        VoicePreset("berita", "Berita", "Tegas & formal", 0.96f, 1.08f),
+        VoicePreset("reels", "Reels", "Cepat & dinamis", 1.06f, 1.24f),
+        VoicePreset("sinematik", "Sinematik", "Dalam & dramatis", 0.78f, 0.84f),
+        VoicePreset("ceria", "Ceria", "Hangat & iklan", 1.18f, 1.12f),
     )
-
     val default: VoicePreset = all.first()
 }
 
 object ScriptTemplates {
     val all: List<ScriptTemplate> = listOf(
         ScriptTemplate(
-            id = "yt_intro",
-            title = "Intro YouTube",
-            category = "YouTube",
-            body = "Halo semuanya, selamat datang kembali di channel ini! Di video kali ini, kita akan membahas tips praktis yang bisa langsung kamu terapkan hari ini. Pastikan tonton sampai selesai, ya!",
+            id = "anim_dialog",
+            title = "Dialog Animasi",
+            category = "Animasi",
+            body = "Hei! Jangan lari dulu dong... tunggu aku! Eh, lihat deh di balik pohon itu, kayaknya ada sesuatu yang menyala terang banget!",
             suggestedPresetId = "ceria",
+        ),
+        ScriptTemplate(
+            id = "anim_hero",
+            title = "Adegan Epik",
+            category = "Animasi",
+            body = "Dengarkan baik-baik! Selama langit ini masih biru dan kita berdiri bersama, tak ada satu pun bayangan yang bisa menghentikan langkah kita!",
+            suggestedPresetId = "sinematik",
         ),
         ScriptTemplate(
             id = "tiktok_hook",
             title = "Hook TikTok",
             category = "Reels",
-            body = "Tunggu sebentar, jangan di-scroll dulu! Tahu nggak sih, ternyata ada cara super simpel yang sering terlewat oleh banyak orang. Simak tiga langkah cepatnya berikut ini.",
+            body = "Tunggu sebentar, jangan di-scroll dulu! Tahu nggak sih, ternyata ada trik animasi super simpel yang bikin karaktermu langsung terasa hidup!",
             suggestedPresetId = "reels",
-        ),
-        ScriptTemplate(
-            id = "podcast_open",
-            title = "Pembuka Podcast",
-            category = "Podcast",
-            body = "Selamat malam, dan terima kasih sudah meluangkan waktu untuk mendengar. Ambil minuman hangatmu, duduk dengan nyaman, karena beberapa menit ke depan kita akan bercerita pelan-pelan tentang perjalanan hari ini.",
-            suggestedPresetId = "narator",
-        ),
-        ScriptTemplate(
-            id = "promo_produk",
-            title = "Iklan Produk",
-            category = "Promosi",
-            body = "Ingin hasil yang lebih cepat, rapi, dan memuaskan setiap hari? Kenalkan koleksi terbaru kami yang dirancang khusus untuk kenyamanan kamu. Pesan sekarang dan rasakan bedanya sejak pemakaian pertama!",
-            suggestedPresetId = "ceria",
         ),
         ScriptTemplate(
             id = "story_dramatic",
             title = "Narasi Cerita",
             category = "Cerita",
-            body = "Malam itu hujan turun lebih deras dari biasanya. Di ujung lorong yang sunyi, sebuah lampu kecil masih menyala, seolah menunggu seseorang yang sejak lama tidak pernah kembali.",
-            suggestedPresetId = "sinematik",
+            body = "Malam itu hujan turun lebih deras dari biasanya. Di ujung lorong yang sunyi, sebuah lampu kecil masih menyala, seolah menunggu seseorang yang lama tidak kembali.",
+            suggestedPresetId = "narator",
+        ),
+        ScriptTemplate(
+            id = "yt_intro",
+            title = "Intro YouTube",
+            category = "YouTube",
+            body = "Halo semuanya, selamat datang kembali! Di episode kali ini kita akan membawakan cerita animasi baru yang seru. Pastikan tonton sampai akhir, ya!",
+            suggestedPresetId = "ceria",
         ),
     )
 }
